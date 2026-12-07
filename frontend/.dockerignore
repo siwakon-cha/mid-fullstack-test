@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+*.md
+.env*
+Dockerfile
+.dockerignore
+# tests ไม่ต้องเข้า image
+**/__tests__
+test
+jest.config.ts
+jest.setup.ts
+coverage

@@ -1,0 +1,44 @@
+# ===== Secrets / Environment =====
+.env
+.env.*
+!.env.example
+
+# ===== OS / Editor =====
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# ===== Frontend (Next.js) =====
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Test reports (Jest)
+coverage/
+test-results/
+
+# ===== Backend (Go) =====
+/backend/bin/
+/backend/api
+/backend/server
+*.exe
+*.test
+*.out
+coverage.html
+
+# ===== Docker / Local data =====
+/data/
+/pgdata/
+
+# ===== Logs =====
+*.log
+logs/

@@ -1,0 +1,477 @@
+openapi: 3.0.3
+info:
+  title: Event Ticket Booking API
+  version: 1.0.0
+  description: |
+    REST API สำหรับระบบจองบัตรอีเวนต์
+
+    **การยืนยันตัวตน:** เรียก `POST /api/auth/login` แล้ว server จะตั้ง cookie `access_token`
+    (httpOnly) ให้ browser ส่งไปกับทุก request อัตโนมัติ ใน Swagger UI ให้ login ก่อน
+    แล้วจึงลอง endpoint ที่ต้อง login ได้เลย (หน้านี้อยู่ origin เดียวกับ API cookie จึงถูกส่งไปด้วย)
+
+    **Demo accounts:** `admin@example.com` / `Admin@1234`, `user@example.com` / `User@1234`
+
+    **Error format:** ทุก error มีรูปแบบ `{"error": {"code", "message", "details?"}}`
+    ฝั่ง client ควรตัดสินใจจาก `code` ส่วน `message` ใช้แสดงผลให้ผู้ใช้
+servers:
+  - url: /
+    description: Same origin (ผ่าน nginx)
+tags:
+  - name: Auth
+  - name: Events
+  - name: Bookings
+  - name: System
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Health check (ping DB)
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Database unavailable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: สมัครสมาชิก (ได้ role user เสมอ) และ login ให้ทันที
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Created. Response มี header Set-Cookie (access_token)
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetAuthCookie" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409":
+          description: "`EMAIL_TAKEN` อีเมลนี้ถูกใช้แล้ว"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: เข้าสู่ระบบ
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+            example: { email: user@example.com, password: User@1234 }
+      responses:
+        "200":
+          description: OK. Response มี header Set-Cookie (access_token)
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetAuthCookie" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: "`INVALID_CREDENTIALS` อีเมลหรือรหัสผ่านไม่ถูกต้อง (ไม่บอกว่าผิดที่ช่องไหน)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: ออกจากระบบ (ลบ cookie)
+      security: []
+      responses:
+        "204": { description: No Content }
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: ข้อมูลผู้ใช้ที่ login อยู่
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/events:
+    get:
+      tags: [Events]
+      summary: รายการอีเวนต์ (เรียงตามเวลาเริ่ม, cursor pagination, ค้นหาด้วยชื่อ)
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: ค้นหาจากชื่อ (ไม่สนตัวพิมพ์เล็ก/ใหญ่, สูงสุด 100 ตัวอักษร)
+          schema: { type: string, maxLength: 100 }
+        - name: cursor
+          in: query
+          description: ค่า `nextCursor` จากหน้าก่อนหน้า
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventPage" }
+        "400":
+          description: "`VALIDATION_ERROR` (q / limit) หรือ `INVALID_CURSOR`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [Events]
+      summary: สร้างอีเวนต์ (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/events/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      tags: [Events]
+      summary: รายละเอียดอีเวนต์
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Events]
+      summary: แก้ไขอีเวนต์ (admin) ส่งทุก field
+      description: |
+        เปลี่ยน `totalSeats` ได้ แต่ต้องไม่น้อยกว่าจำนวนที่ถูกจองไปแล้ว
+        ระบบคำนวณ `availableSeats` ใหม่ให้เอง
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`SEATS_BELOW_BOOKED` ลดที่นั่งต่ำกว่าจำนวนที่จองไปแล้ว"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [Events]
+      summary: ลบอีเวนต์ (admin) ลบได้เฉพาะอีเวนต์ที่ไม่เคยมีการจอง
+      responses:
+        "204": { description: No Content }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`EVENT_HAS_BOOKINGS` มีประวัติการจองแล้ว"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/events/{id}/bookings:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Bookings]
+      summary: จองที่นั่ง (สูงสุด 4 ที่ต่อคนต่ออีเวนต์)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBookingRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            - `BOOKING_LIMIT_EXCEEDED` รวมกับที่จองไว้แล้วเกิน 4 ที่
+            - `SOLD_OUT` ที่นั่งไม่พอ
+            - `EVENT_STARTED` อีเวนต์เริ่มไปแล้ว
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/me/bookings:
+    get:
+      tags: [Bookings]
+      summary: การจองทั้งหมดของฉัน (ใหม่สุดก่อน)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Booking" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/bookings/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      tags: [Bookings]
+      summary: ยกเลิกการจองของฉัน (คืนที่นั่ง) ได้เฉพาะก่อนอีเวนต์เริ่ม
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: ไม่พบการจอง หรือไม่ใช่การจองของคุณ (ไม่บอกว่ามีอยู่จริงหรือไม่)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`ALREADY_CANCELLED` (ยกเลิกไปแล้ว) | `EVENT_STARTED` (อีเวนต์เริ่มแล้ว ยกเลิกไม่ได้)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+# ค่าเริ่มต้น: ทุก endpoint ต้อง login ยกเว้นที่ระบุ security: [] ไว้
+security:
+  - cookieAuth: []
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: JWT (HS256) ที่ server ตั้งให้ตอน login/register
+
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+
+  headers:
+    SetAuthCookie:
+      description: "access_token=<JWT>; Path=/; HttpOnly; SameSite=Lax (+ Secure บน production)"
+      schema: { type: string }
+
+  responses:
+    ValidationError:
+      description: "`VALIDATION_ERROR` (มี details แยกราย field) หรือ `INVALID_JSON`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: ข้อมูลไม่ถูกต้อง
+              details: { email: รูปแบบอีเมลไม่ถูกต้อง }
+    Unauthorized:
+      description: "`UNAUTHORIZED` ยังไม่ login หรือ token หมดอายุ"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: "`FORBIDDEN` ต้องเป็น admin"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "`NOT_FOUND`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: SOLD_OUT }
+            message: { type: string, example: ที่นั่งเต็มแล้ว }
+            details:
+              type: object
+              additionalProperties: { type: string }
+
+    Health:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, unavailable] }
+
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email, password]
+      properties:
+        firstName: { type: string, maxLength: 100, example: Somchai }
+        lastName: { type: string, maxLength: 100, example: Jaidee }
+        email: { type: string, format: email, example: somchai@example.com }
+        password:
+          {
+            type: string,
+            format: password,
+            minLength: 8,
+            maxLength: 72,
+            example: Password123,
+          }
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+
+    User:
+      type: object
+      required: [id, firstName, lastName, email, role]
+      properties:
+        id: { type: integer, format: int64 }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [user, admin] }
+
+    EventInput:
+      type: object
+      additionalProperties: false
+      required: [name, location, startsAt, endsAt, totalSeats]
+      properties:
+        name:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 200,
+            example: Bangkok Jazz Night,
+          }
+        description: { type: string, maxLength: 5000, example: "" }
+        location:
+          { type: string, minLength: 1, maxLength: 200, example: Lido Connect }
+        startsAt:
+          {
+            type: string,
+            format: date-time,
+            example: "2027-01-31T19:00:00+07:00",
+          }
+        endsAt:
+          type: string
+          format: date-time
+          description: ต้องหลัง startsAt
+          example: "2027-01-31T22:00:00+07:00"
+        totalSeats: { type: integer, minimum: 1, maximum: 100000, example: 100 }
+
+    Event:
+      type: object
+      required:
+        [
+          id,
+          name,
+          description,
+          location,
+          startsAt,
+          endsAt,
+          totalSeats,
+          availableSeats,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        description: { type: string }
+        location: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        totalSeats: { type: integer }
+        availableSeats: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    EventPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Event" }
+        nextCursor:
+          type: string
+          nullable: true
+          description: null = หน้าสุดท้าย
+
+    CreateBookingRequest:
+      type: object
+      additionalProperties: false
+      required: [quantity]
+      properties:
+        quantity: { type: integer, minimum: 1, maximum: 4, example: 2 }
+
+    Booking:
+      type: object
+      required: [id, quantity, status, cancelledAt, event, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        quantity: { type: integer, minimum: 1, maximum: 4 }
+        status: { type: string, enum: [active, cancelled] }
+        cancelledAt: { type: string, format: date-time, nullable: true }
+        event:
+          type: object
+          required: [id, name, startsAt, location]
+          properties:
+            id: { type: integer, format: int64 }
+            name: { type: string }
+            startsAt: { type: string, format: date-time }
+            location: { type: string }
+        createdAt: { type: string, format: date-time }
